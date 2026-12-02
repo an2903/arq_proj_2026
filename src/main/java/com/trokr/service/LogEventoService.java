@@ -43,4 +43,6 @@ public class LogEventoService {
         
         logEventoRepository.save(log);
     }
+
+    
 }

@@ -18,16 +18,12 @@ public class AtribuirCreditosListener {
 
     @EventListener 
     public void aoConcluirTroca(TrocaConcluidaEvent evento) {
-
+        // 1. Calcula o valor exato dos créditos usando a sua Strategy
         int creditosParaA = calculadora.calcular(evento.getItemA());
-        Usuario usuarioA = evento.getUsuarioA();
-        usuarioA.setSaldoCreditos(usuarioA.getSaldoCreditos() + creditosParaA);
-
         int creditosParaB = calculadora.calcular(evento.getItemB());
-        Usuario usuarioB = evento.getUsuarioB();
-        usuarioB.setSaldoCreditos(usuarioB.getSaldoCreditos() + creditosParaB);
 
-        usuarioRepository.save(usuarioA);
-        usuarioRepository.save(usuarioB);
+        // 2. Aciona o banco de dados para somar atamicamente
+        usuarioRepository.adicionarCreditos(evento.getUsuarioA().getId(), creditosParaA);
+        usuarioRepository.adicionarCreditos(evento.getUsuarioB().getId(), creditosParaB);
     }
 }

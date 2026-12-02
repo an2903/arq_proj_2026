@@ -32,7 +32,8 @@ import jakarta.persistence.OneToMany;
 import jakarta.persistence.PostLoad;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
-
+import jakarta.persistence.Version;
+import jakarta.persistence.Column;
 
 @Entity
 @Table(name = "propostas")
@@ -67,39 +68,42 @@ public class Proposta {
     @Column(length=  500)
     private String mensagem;
 
-   
+    @Version
+    @Column(columnDefinition = "bigint default 0")
+    private Long versao;
+
     public Proposta() {
         this.status = Status.RASCUNHO;
         this.estado = new EstadoRascunho();
     }
 
-public boolean Contraproposta() {
-        return this.propostaAnterior != null;
+    public boolean Contraproposta() {
+            return this.propostaAnterior != null;
+        }
+
+    public Usuario getUsuario() {
+        return usuario;
     }
 
-public Usuario getUsuario() {
-    return usuario;
-}
+    public void setUsuario(Usuario usuario) {
+            this.usuario = usuario;
+        }
 
-public void setUsuario(Usuario usuario) {
-        this.usuario = usuario;
+    public Item getItem() {
+        return item;
     }
 
-public Item getItem() {
-    return item;
-}
+    public String getMensagem() {
+            return mensagem;
+        }
 
-public String getMensagem() {
-        return mensagem;
+    public void setMensagem(String mensagem) {
+        this.mensagem =mensagem;
     }
 
-public void setMensagem(String mensagem) {
-    this.mensagem =mensagem;
-}
-
-public void setItem(Item item) {
-    this.item = item;
-}
+    public void setItem(Item item) {
+        this.item = item;
+    }
 
 
     @PostLoad
@@ -179,16 +183,19 @@ public void setItem(Item item) {
     }
 
    public void aceitarContraproposta() {
-        this.estado.aceitarContraproposta(this);
+    if (this.estado == null) {
+        carregarEstado();
+    }
 
-        if (this.contrapropostas != null) {
-            for (Proposta contra : this.contrapropostas) {
-                contra.aceitar(); 
-            }
+    if (Contraproposta()) {
+        // Quando chamada diretamente na contraproposta (ex.: {CONTRA_BRUNO}),
+        // usa aceitar() no estado atual (ex.: EstadoEmAnalise -> NEGOCIADO_CONTRA)
+        this.estado.aceitar(this);
+        if (this.propostaAnterior != null && this.propostaAnterior.getStatus() == Status.ATIVA) {
+            this.propostaAnterior.mudarEstadoPara(new EstadoNegociado(), Status.NEGOCIADO);
         }
-        
-        if (this.propostaAnterior != null) {
-            this.propostaAnterior.aceitarContraproposta();
+            } else {
+            this.estado.aceitarContraproposta(this);
         }
     }
 
@@ -197,18 +204,11 @@ public void setItem(Item item) {
     }
 
     public void finalizarAcordo() {
-        this.estado.finalizarAcordo(this);
-
-        if (this.contrapropostas != null) {
-            for (Proposta contra : this.contrapropostas) {
-                contra.finalizarAcordo();
-            }
-        }
-        
-        if (this.propostaAnterior != null) {
-            this.propostaAnterior.finalizarAcordo();
-        }
+    if (this.estado == null) {
+        carregarEstado();
     }
+    this.estado.finalizarAcordo(this);
+}
 
     public Long getId() {
         return id;
@@ -236,6 +236,9 @@ public void setItem(Item item) {
     }
 
     public EstadoProposta getEstado() {
-        return estado;
+        if (this.estado == null && this.status != null) {
+         carregarEstado(); // Garante que carrega caso venha nulo
+     }
+        return this.estado;
     }
 }

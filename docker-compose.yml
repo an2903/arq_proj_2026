@@ -29,6 +29,8 @@ services:
       mongo:
         condition: service_started
     environment:
+      TROKR_DEMO_ATRASOMS: 3000
+      TROKR_DEMO_ENDPOINTS: "true"
       DB_HOST: db
       DB_PORT: 5432
       DB_NAME: trokr_db

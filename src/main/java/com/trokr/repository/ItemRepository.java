@@ -1,7 +1,8 @@
 package com.trokr.repository;
 
-import com.trokr.model.Item;
 import org.springframework.data.jpa.repository.JpaRepository;
+
+import com.trokr.model.Item;
 
 import java.util.Optional;
 import java.time.LocalDateTime;

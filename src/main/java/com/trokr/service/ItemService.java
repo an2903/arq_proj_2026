@@ -1,10 +1,15 @@
 package com.trokr.service;
 
+import com.trokr.dto.ItemRequestDTO;
+import com.trokr.exception.RegraNegocioException;
 import com.trokr.exception.ResourceNotFoundException;
+import com.trokr.factory.ItemFactory;
 import com.trokr.model.Item;
 import com.trokr.model.Usuario;
+import com.trokr.model.item.ItemExperiencia;
+import com.trokr.model.item.ItemProduto;
+import com.trokr.model.item.ItemServico;
 import com.trokr.repository.ItemRepository;
-
 import java.time.LocalDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +21,7 @@ public class ItemService {
 
     private final ItemRepository itemRepository;
     private final UsuarioService usuarioService;
+    private final ItemFactory itemFactory;
 
     public List<Item> listarTodos() {
         return itemRepository.findAll();
@@ -26,18 +32,62 @@ public class ItemService {
                 .orElseThrow(() -> new ResourceNotFoundException("Item não encontrado com id " + id));
     }
 
-    public Item criar(Item item, Long usuarioId) {
-        Usuario dono = usuarioService.buscarPorId(usuarioId);
-        item.setUsuarioProprietario(dono);
+    public Item criar(ItemRequestDTO dto) {
+        Usuario dono = usuarioService.buscarPorId(dto.getUsuarioId());
+        Item item = itemFactory.criarItem(dto, dono);
         return itemRepository.save(item);
     }
 
-    public Item atualizar(Long id, Item dadosAtualizados, Long usuarioId) {
+    public Item atualizar(Long id, ItemRequestDTO dto) {
         Item itemExistente = buscarPorId(id);
-        Usuario dono = usuarioService.buscarPorId(usuarioId);
-        itemExistente.setTitulo(dadosAtualizados.getTitulo());
-        itemExistente.setDescricao(dadosAtualizados.getDescricao());
-        itemExistente.setUsuarioProprietario(dono);
+
+        if (dto.getCategoria() != null && dto.getCategoria() != itemExistente.getCategoria()) {
+            throw new RegraNegocioException(
+                    "ITEM_CATEGORIA_IMUTAVEL",
+                    "Não é permitido alterar a categoria de um item após a criação"
+            );
+        }
+
+        if (itemExistente instanceof ItemProduto p) {
+            if (dto.getDuracaoMinutos() != null || dto.getNivel() != null) {
+                throw new RegraNegocioException(
+                        "ITEM_CAMPO_INCOMPATIVEL",
+                        "Campos de outra categoria não são compatíveis com PRODUTO"
+                );
+            }
+            if (dto.getPesoGramas() != null) {
+                p.setPeso(dto.getPesoGramas());
+            }
+        } else if (itemExistente instanceof ItemServico s) {
+            if (dto.getPesoGramas() != null || dto.getNivel() != null) {
+                throw new RegraNegocioException(
+                        "ITEM_CAMPO_INCOMPATIVEL",
+                        "Campos de outra categoria não são compatíveis com SERVICO"
+                );
+            }
+            if (dto.getDuracaoMinutos() != null) {
+                s.setDuracao(dto.getDuracaoMinutos());
+            }
+        } else if (itemExistente instanceof ItemExperiencia e) {
+            if (dto.getPesoGramas() != null || dto.getDuracaoMinutos() != null) {
+                throw new RegraNegocioException(
+                        "ITEM_CAMPO_INCOMPATIVEL",
+                        "Campos de outra categoria não são compatíveis com EXPERIENCIA"
+                );
+            }
+            if (dto.getNivel() != null) {
+                e.setNivel(dto.getNivel());
+            }
+        }
+
+        itemExistente.setTitulo(dto.getTitulo());
+        itemExistente.setDescricao(dto.getDescricao());
+
+        if (dto.getUsuarioId() != null) {
+            Usuario dono = usuarioService.buscarPorId(dto.getUsuarioId());
+            itemExistente.setUsuarioProprietario(dono);
+        }
+
         return itemRepository.save(itemExistente);
     }
 

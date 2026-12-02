@@ -1,12 +1,14 @@
-package com.trokr.listener; 
-
-import com.trokr.service.LogEventoService; 
-import org.springframework.context.event.EventListener;
-import org.springframework.stereotype.Component;
-import com.trokr.event.TrocaConcluidaEvent;
+package com.trokr.listener;
 
 import java.util.HashMap;
 import java.util.Map;
+
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
+
+import com.trokr.event.TrocaConcluidaEvent;
+import com.trokr.service.LogEventoService;
 
 @Component
 public class RegistrarLogEventoListener {
@@ -17,21 +19,30 @@ public class RegistrarLogEventoListener {
         this.logEventoService = logEventoService;
     }
 
-    @EventListener
-    public void registrarLog(TrocaConcluidaEvent event) {
-        
-        Map<String, Object> payload = new HashMap<>();
-        payload.put("propostaId", event.getPropostaId());
-        payload.put("usuarioA_id", event.getUsuarioA().getId());
-        payload.put("usuarioB_id", event.getUsuarioB().getId());
-        payload.put("dataConclusao", event.getDataConclusao());
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void aoConcluirTroca(TrocaConcluidaEvent evento) {
+        String nomeUsuarioA = evento.getUsuarioA().getNome();
+        String nomeUsuarioB = evento.getUsuarioB().getNome();
 
-        
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("propostaId", evento.getPropostaId());
+        payload.put("usuarioAId", evento.getUsuarioA().getId());
+        payload.put("usuarioANome", nomeUsuarioA);
+        payload.put("usuarioBId", evento.getUsuarioB().getId());
+        payload.put("usuarioBNome", nomeUsuarioB);
+
+        String mensagem = String.format(
+                "Troca concluída entre %s e %s (proposta %d).",
+                nomeUsuarioA,
+                nomeUsuarioB,
+                evento.getPropostaId()
+        );
+
         logEventoService.registrarInfo(
-            "TROCA_CONCLUIDA",            
-            "PropostaService",            
-            "Acordo de troca finalizado", 
-            payload                       
+                "INFO_GERAL",
+                "RegistrarLogEventoListener",
+                mensagem,
+                payload
         );
     }
 }

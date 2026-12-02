@@ -1,5 +1,6 @@
 package com.trokr.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 
@@ -10,9 +11,11 @@ import jakarta.validation.constraints.NotBlank;
  */
 public record UsuarioRequestDTO(
 
+        @Schema(description = "Nome completo do usuário", example = "Ana Clara", requiredMode = Schema.RequiredMode.REQUIRED)
         @NotBlank(message = "nome é obrigatório")
         String nome,
 
+        @Schema(description = "E-mail do usuário", example = "ana.clara@exemplo.com", requiredMode = Schema.RequiredMode.REQUIRED)
         @NotBlank(message = "email é obrigatório")
         @Email(message = "email deve ter um formato válido")
         String email

@@ -7,11 +7,16 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.trokr.config.AtrasoDemo;
 import com.trokr.dto.PropostaRequestDTO;
 import com.trokr.event.TrocaConcluidaEvent;
+import com.trokr.exception.RegraNegocioException;
+import com.trokr.exception.ResourceNotFoundException;
+import com.trokr.exception.TransicaoInvalidaException;
 import com.trokr.model.Item;
 import com.trokr.model.Proposta;
 import com.trokr.model.Usuario;
+import com.trokr.model.state.Status;
 import com.trokr.repository.PropostaRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -23,7 +28,7 @@ import lombok.RequiredArgsConstructor;
  * 1. O Repositório (JPA)
  * 2. As Entidades e o State Pattern (para validar regras e mudar estados)
  * 3. O Event Publisher (Observer Pattern) para disparar notificações pós-troca.
- * 
+ *
  * Deliberadamente, nenhuma regra de transição de estado ou cálculo de créditos
  * foi escrita dentro deste serviço, mantendo-o apenas como um orquestrador.
  */
@@ -36,9 +41,13 @@ public class PropostaService {
     private final ItemService itemService;
     private final ApplicationEventPublisher eventPublisher;
 
+    private final AtrasoDemo atrasoDemo;
+
     public Proposta buscarPorId(Long id) {
         return propostaRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Proposta não encontrada com o ID: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Proposta não encontrada com o ID: " + id
+                ));
     }
 
     public List<Proposta> listarTodas() {
@@ -50,6 +59,14 @@ public class PropostaService {
         Usuario usuario = usuarioService.buscarPorId(dto.usuarioId());
         Item item = itemService.buscarPorId(dto.itemId());
 
+        Long donoItemId = item.getUsuarioProprietario().getId();
+        if (!donoItemId.equals(usuario.getId())) {
+            throw new RegraNegocioException(
+                    "ITEM_DE_OUTRO_USUARIO",
+                    "O item informado não pertence ao usuário que está criando a proposta."
+            );
+        }
+
         Proposta proposta = new Proposta();
         proposta.setUsuario(usuario);
         proposta.setItem(item);
@@ -60,8 +77,29 @@ public class PropostaService {
     @Transactional
     public Proposta criarContraproposta(Long propostaPaiId, PropostaRequestDTO dto) {
         Proposta propostaPai = buscarPorId(propostaPaiId);
+
+        if (propostaPai.getStatus() != Status.ATIVA) {
+            throw new TransicaoInvalidaException(
+                    "Só é possível criar contraproposta para uma proposta raiz ATIVA."
+            );
+        }
+
         Usuario usuario = usuarioService.buscarPorId(dto.usuarioId());
         Item item = itemService.buscarPorId(dto.itemId());
+
+        if (propostaPai.getUsuario().getId().equals(usuario.getId())) {
+            throw new RegraNegocioException(
+                    "CONTRAPROPOSTA_NA_PROPRIA_PROPOSTA",
+                    "O autor da proposta raiz não pode enviar uma contraproposta para si mesmo."
+            );
+        }
+
+        if (!item.getUsuarioProprietario().getId().equals(usuario.getId())) {
+            throw new RegraNegocioException(
+                    "ITEM_DE_OUTRO_USUARIO",
+                    "O item ofertado na contraproposta não pertence ao usuário informado."
+            );
+        }
 
         Proposta contraproposta = new Proposta();
         contraproposta.setPropostaAnterior(propostaPai);
@@ -93,18 +131,20 @@ public class PropostaService {
     }
 
     @Transactional
-    public Proposta aceitarContraproposta(Long id, String mensagem) { 
+    public Proposta aceitarContraproposta(Long id, String mensagem) {
         Proposta proposta = buscarPorId(id);
-        proposta.setMensagem(mensagem); 
-        proposta.aceitarContraproposta(); 
+        if (mensagem != null && !mensagem.isBlank()) {
+            proposta.setMensagem(mensagem);
+        }
+        proposta.aceitarContraproposta();
         return propostaRepository.save(proposta);
     }
 
     @Transactional
     public Proposta recusar(Long id, String mensagem) {
         Proposta proposta = buscarPorId(id);
-        proposta.setMensagem(mensagem); 
-        proposta.recusar(); 
+        proposta.setMensagem(mensagem);
+        proposta.recusar();
         return propostaRepository.save(proposta);
     }
 
@@ -116,43 +156,93 @@ public class PropostaService {
     }
 
     @Transactional
-    public Proposta cancelar(Long id) {
+    public Proposta cancelar(Long id, String justificativa) {
+        if (justificativa == null || justificativa.isBlank()) {
+            throw new RegraNegocioException(
+                    "JUSTIFICATIVA_OBRIGATORIA",
+                    "A justificativa é obrigatória para cancelar a proposta."
+            );
+        }
         Proposta proposta = buscarPorId(id);
+        proposta.setMensagem(justificativa);
         proposta.cancelar();
         return propostaRepository.save(proposta);
     }
 
     @Transactional
+    public Proposta cancelar(Long id) {
+        return cancelar(id, "Cancelamento solicitado.");
+    }
+
+    @Transactional
     public Proposta finalizarAcordo(Long id) {
         Proposta proposta = buscarPorId(id);
-        proposta.finalizarAcordo(); // A entidade propaga o encerramento para os vínculos
+        proposta.finalizarAcordo();
+        atrasoDemo.aplicar();
+
+        Proposta raizRelacionada = resolverRaizDaTroca(proposta);
+        Proposta contrapropostaRelacionada = resolverContrapropostaDaTroca(proposta);
+
+        if (contrapropostaRelacionada != null && contrapropostaRelacionada != proposta) {
+            if (contrapropostaRelacionada.getStatus() != Status.FINALIZADO_CONTRA) {
+                contrapropostaRelacionada.finalizarAcordo();
+                propostaRepository.save(contrapropostaRelacionada);
+            }
+        }
+
+        if (raizRelacionada != null && raizRelacionada != proposta) {
+            if (raizRelacionada.getStatus() != Status.FINALIZADO) {
+                raizRelacionada.finalizarAcordo();
+                propostaRepository.save(raizRelacionada);
+            }
+        }
+
         Proposta salva = propostaRepository.save(proposta);
-        
-        TrocaConcluidaEvent evento = construirEventoDeTrocaConcluida(salva);
+
+        TrocaConcluidaEvent evento = construirEventoDeTrocaConcluida(salva, raizRelacionada, contrapropostaRelacionada);
         eventPublisher.publishEvent(evento);
 
         return salva;
     }
 
-    private TrocaConcluidaEvent construirEventoDeTrocaConcluida(Proposta proposta) {
+    private Proposta resolverRaizDaTroca(Proposta proposta) {
+        return proposta.getPropostaAnterior() != null ? proposta.getPropostaAnterior() : proposta;
+    }
+
+    private Proposta resolverContrapropostaDaTroca(Proposta proposta) {
         if (proposta.getPropostaAnterior() != null) {
-            Proposta raiz = proposta.getPropostaAnterior();
-            return new TrocaConcluidaEvent(
-                raiz.getId(), 
-                raiz.getUsuario(), proposta.getUsuario(), 
-                raiz.getItem(), proposta.getItem(), 
-                LocalDateTime.now()
-            );
-        } else {
-            Proposta contra = proposta.getContrapropostas().stream().findFirst()
-                .orElseThrow(() -> new IllegalStateException("Nenhuma contraproposta associada."));
-            
-            return new TrocaConcluidaEvent(
-                proposta.getId(), 
-                proposta.getUsuario(), contra.getUsuario(), 
-                proposta.getItem(), contra.getItem(), 
-                LocalDateTime.now()
-            );
+            return proposta;
         }
+        if (proposta.getContrapropostas() == null) {
+            return null;
+        }
+        return proposta.getContrapropostas().stream()
+                .filter(c -> c.getStatus() == Status.NEGOCIADO_CONTRA
+                        || c.getStatus() == Status.FINALIZADO_CONTRA)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private TrocaConcluidaEvent construirEventoDeTrocaConcluida(
+            Proposta propostaAcionada,
+            Proposta raiz,
+            Proposta contrapropostaAceita) {
+
+        Proposta propostaOriginal = raiz != null ? raiz : propostaAcionada;
+        Usuario usuarioDestino = contrapropostaAceita != null
+                ? contrapropostaAceita.getUsuario()
+                : propostaOriginal.getUsuario();
+        Item itemDestino = contrapropostaAceita != null
+                ? contrapropostaAceita.getItem()
+                : propostaOriginal.getItem();
+
+        return new TrocaConcluidaEvent(
+                propostaOriginal.getId(),
+                propostaOriginal.getUsuario(),
+                usuarioDestino,
+                propostaOriginal.getItem(),
+                itemDestino,
+                LocalDateTime.now()
+        );
     }
 }
